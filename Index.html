@@ -1,0 +1,500 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Stock & Billing</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/html5-qrcode/2.3.8/html5-qrcode.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jsbarcode/3.11.6/JsBarcode.all.min.js"></script>
+<style>
+  * { box-sizing: border-box; }
+  body { font-family: system-ui, sans-serif; margin: 0; padding: 10px; background: #f3f3f3; color: #222; }
+  nav { display: flex; gap: 6px; max-width: 560px; margin: 0 auto 10px; }
+  nav button { flex: 1; padding: 10px 4px; border: 0; border-radius: 8px; background: #ddd; font-size: 14px; }
+  nav button.active { background: #222; color: #fff; }
+  .card { background: #fff; max-width: 560px; margin: 0 auto 12px; padding: 14px; border-radius: 12px; box-shadow: 0 1px 4px rgba(0,0,0,.1); }
+  .hidden { display: none !important; }
+  h2 { margin: 0 0 10px; font-size: 19px; }
+  h3 { margin: 0 0 8px; font-size: 16px; }
+  label { display: block; margin-top: 10px; font-weight: 600; font-size: 14px; }
+  input, select { width: 100%; padding: 10px; font-size: 16px; margin-top: 4px; border: 1px solid #ccc; border-radius: 8px; }
+  button { width: 100%; padding: 12px; margin-top: 8px; font-size: 15px; border: 0; border-radius: 8px; background: #222; color: #fff; }
+  button.alt { background: #777; }
+  button.green { background: #1b7f3b; }
+  button.danger { background: #b00020; }
+  button.tiny { width: auto; margin: 0; padding: 4px 10px; font-size: 13px; background: #eee; color: #222; }
+  button.tiny.red { background: #b00020; color: #fff; }
+  .row { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+  .row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  #reader { width: 100%; margin-top: 8px; }
+  #reader:empty { display: none; }
+  #msg { font-size: 14px; min-height: 18px; margin: 8px 0 0; }
+  #msg.err { color: #b00020; }
+  #msg.ok { color: #1b7f3b; }
+  table { width: 100%; border-collapse: collapse; font-size: 14px; }
+  th, td { text-align: left; padding: 6px 4px; border-bottom: 1px solid #eee; vertical-align: middle; }
+  .num { text-align: right; }
+  .muted { color: #888; font-size: 14px; }
+  .grand { display: flex; justify-content: space-between; font-size: 20px; font-weight: 700; margin: 10px 0; }
+  .prod { border-bottom: 1px solid #eee; padding: 10px 0; }
+  .prod.low { background: #fff4f4; }
+  .low-text { color: #b00020; font-size: 13px; font-weight: 600; }
+  .rb { display: flex; justify-content: space-between; align-items: center; padding: 6px 0; border-bottom: 1px solid #eee; font-size: 14px; }
+  .rb button { width: auto; margin: 0; }
+  #labels { display: flex; flex-wrap: wrap; gap: 12px; justify-content: center; margin-top: 12px; }
+  .label { border: 1px dashed #999; padding: 6px; text-align: center; background: #fff; width: 100%; max-width: 240px; overflow: hidden; }
+  .label .name { font-size: 13px; font-weight: 600; }
+  .label .info { font-size: 12px; }
+  .label svg { display: block; width: 100%; height: auto; }
+  #billPrint { font-size: 14px; }
+  #billPrint table td { font-size: 13px; }
+
+  @media print {
+    @page { margin: 2mm; }
+    body * { visibility: hidden; }
+    body[data-print="bill"] #billPrint, body[data-print="bill"] #billPrint * { visibility: visible; }
+    body[data-print="bill"] #billPrint { position: absolute; left: 0; top: 0; width: 72mm; font-family: monospace; font-size: 11px; }
+    body[data-print="labels"] #labels, body[data-print="labels"] #labels * { visibility: visible; }
+    body[data-print="labels"] #labels { position: absolute; left: 0; top: 0; width: 100%; margin: 0; }
+    .label { page-break-inside: avoid; }
+  }
+</style>
+</head>
+<body>
+
+<nav class="noprint">
+  <button class="active" data-tab="bill" onclick="showTab('bill')">Bill</button>
+  <button data-tab="stock" onclick="showTab('stock')">Stock</button>
+  <button data-tab="barcodes" onclick="showTab('barcodes')">Barcodes</button>
+</nav>
+
+<!-- BILL TAB -->
+<div id="tab-bill">
+  <div class="card noprint">
+    <h2>Scan or Enter Items</h2>
+    <button id="camBtn" onclick="toggleCamera()">Start Camera Scan</button>
+    <div id="reader"></div>
+    <label>USB scanner or type code, then Enter
+      <input id="codeInput" autocomplete="off" placeholder="MOON-G-500"
+             onkeydown="if(event.key==='Enter'){ addCode(this.value); this.value=''; }">
+    </label>
+    <p id="msg"></p>
+  </div>
+
+  <div class="card">
+    <h2>Current Bill</h2>
+    <table>
+      <thead><tr><th>Item</th><th class="num">Amount</th><th></th></tr></thead>
+      <tbody id="billBody"></tbody>
+    </table>
+    <p id="emptyBill" class="muted">No items yet.</p>
+    <div class="grand"><span>Total</span><span id="billTotal">₹0</span></div>
+    <button onclick="generateBill()">Generate Bill (reduces stock)</button>
+    <button class="alt" onclick="clearBill()">Clear Bill</button>
+  </div>
+
+  <div class="card hidden" id="billCard">
+    <h2>Bill</h2>
+    <div id="billPrint"></div>
+    <button onclick="printWhat('bill')">Print Bill</button>
+    <button class="alt" onclick="$('billCard').classList.add('hidden')">Close</button>
+  </div>
+
+  <div class="card">
+    <h3>Recent Bills</h3>
+    <div id="recentBills"></div>
+  </div>
+</div>
+
+<!-- STOCK TAB -->
+<div id="tab-stock" class="hidden">
+  <div class="card">
+    <h2>Add Item</h2>
+    <label>Item name
+      <input id="newName" placeholder="e.g. Moong Dal">
+    </label>
+    <label>Sold by
+      <select id="newUnit" onchange="updateNewStockLabel()">
+        <option value="g">By weight (price per kg)</option>
+        <option value="pc">By piece (price per piece)</option>
+      </select>
+    </label>
+    <label>Price (₹)
+      <input id="newPrice" type="number" min="0" step="0.01">
+    </label>
+    <label>Opening stock <span id="newStockUnit">(kg)</span>
+      <input id="newStock" type="number" min="0" step="0.001">
+    </label>
+    <button onclick="addProduct()">Add Item</button>
+  </div>
+
+  <div class="card">
+    <h2>Stock</h2>
+    <p id="noProducts" class="muted">No items yet. Add your first item above.</p>
+    <div id="productList"></div>
+  </div>
+</div>
+
+<!-- BARCODES TAB -->
+<div id="tab-barcodes" class="hidden">
+  <div class="card noprint">
+    <h2>Barcode Labels</h2>
+    <label>Item
+      <select id="labelItem" onchange="updateLabelForm()"></select>
+    </label>
+    <label id="packWrap">Pack weight (grams)
+      <input id="labelGrams" type="number" min="1" placeholder="e.g. 500">
+    </label>
+    <p id="pieceNote" class="muted hidden">Each label is for 1 piece.</p>
+    <label>Number of labels
+      <input id="labelCopies" type="number" min="1" value="1">
+    </label>
+    <button onclick="generateLabels()">Generate Labels</button>
+    <button class="alt" onclick="printWhat('labels')">Print Labels</button>
+  </div>
+  <div id="labels"></div>
+</div>
+
+<script>
+const $ = id => document.getElementById(id);
+const load = (key, def) => { try { return JSON.parse(localStorage.getItem(key)) ?? def; } catch (e) { return def; } };
+const save = (key, val) => localStorage.setItem(key, JSON.stringify(val));
+
+let products = load('stk_products', {});
+let bills = load('stk_bills', []);
+let billNo = load('stk_billno', 0);
+let lines = [];
+
+function esc(text) {
+  const d = document.createElement('div');
+  d.textContent = String(text);
+  return d.innerHTML;
+}
+
+function rs(n) { return '₹' + (Math.round(n * 100) / 100); }
+
+function msg(text, cls) {
+  $('msg').textContent = text;
+  $('msg').className = cls || '';
+}
+
+function stockText(p) {
+  if (p.unit === 'g') return p.stock < 1000 ? p.stock + ' g' : Number((p.stock / 1000).toFixed(3)) + ' kg';
+  return p.stock + ' pcs';
+}
+
+function amountOf(l) {
+  const raw = l.unit === 'g' ? (l.qty / 1000) * l.price : l.qty * l.price;
+  return Math.round(raw * 100) / 100;
+}
+
+function qtyLabel(l) {
+  return l.unit === 'g' ? `${l.qty} g @ ₹${l.price}/kg` : `${l.qty} pc @ ₹${l.price} each`;
+}
+
+function makeCode(name) {
+  const base = name.replace(/[^A-Za-z0-9]/g, '').slice(0, 4).toUpperCase() || 'ITEM';
+  let code = base, n = 2;
+  while (products[code]) code = base + n++;
+  return code;
+}
+
+function parseCode(raw) {
+  const parts = raw.trim().toUpperCase().split('-');
+  if (parts.length !== 3) return null;
+  const value = Number(parts[2]);
+  if (!parts[0] || !['G', 'P'].includes(parts[1]) || !Number.isInteger(value) || value <= 0) return null;
+  return { code: parts[0], type: parts[1], value };
+}
+
+function showTab(name) {
+  ['bill', 'stock', 'barcodes'].forEach(t => $('tab-' + t).classList.toggle('hidden', t !== name));
+  document.querySelectorAll('nav button').forEach(b => b.classList.toggle('active', b.dataset.tab === name));
+  if (name === 'stock') renderProducts();
+  if (name === 'barcodes') refreshLabelItems();
+}
+
+function addCode(raw) {
+  const c = parseCode(raw);
+  if (!c) { msg('Unknown barcode: ' + raw.trim(), 'err'); return; }
+  const p = products[c.code];
+  if (!p) { msg('No item found for code ' + c.code, 'err'); return; }
+  if ((c.type === 'G') !== (p.unit === 'g')) { msg('This barcode does not match the item type', 'err'); return; }
+
+  let line = lines.find(l => l.code === c.code);
+  const alreadyInBill = line ? line.qty : 0;
+  if (alreadyInBill + c.value > p.stock) {
+    msg(`Not enough stock for ${p.name}. Left: ${stockText(p)}`, 'err');
+    return;
+  }
+
+  if (line) line.qty += c.value;
+  else lines.push({ code: p.code, name: p.name, unit: p.unit, qty: c.value, price: p.price });
+  msg('Added: ' + p.name, 'ok');
+  if (navigator.vibrate) navigator.vibrate(80);
+  renderBill();
+}
+
+function removeLine(i) {
+  lines.splice(i, 1);
+  renderBill();
+}
+
+function renderBill() {
+  $('billBody').innerHTML = lines.map((l, i) =>
+    `<tr><td>${esc(l.name)}<br><small class="muted">${qtyLabel(l)}</small></td>` +
+    `<td class="num">${rs(amountOf(l))}</td>` +
+    `<td><button class="tiny red" onclick="removeLine(${i})">X</button></td></tr>`
+  ).join('');
+  $('emptyBill').classList.toggle('hidden', lines.length > 0);
+  $('billTotal').textContent = rs(lines.reduce((s, l) => s + amountOf(l), 0));
+}
+
+function clearBill() {
+  if (lines.length && !confirm('Clear the current bill? Stock will not change.')) return;
+  lines = [];
+  renderBill();
+  msg('');
+}
+
+function generateBill() {
+  if (!lines.length) { msg('Bill is empty', 'err'); return; }
+  for (const l of lines) {
+    const p = products[l.code];
+    if (!p || l.qty > p.stock) {
+      msg(`Not enough stock for ${l.name}. Remove it or change the bill.`, 'err');
+      return;
+    }
+  }
+
+  const total = Math.round(lines.reduce((s, l) => s + amountOf(l), 0) * 100) / 100;
+  lines.forEach(l => { products[l.code].stock -= l.qty; });
+  save('stk_products', products);
+
+  billNo += 1;
+  save('stk_billno', billNo);
+  const bill = {
+    no: billNo,
+    t: Date.now(),
+    lines: lines.map(l => ({ ...l, amount: amountOf(l) })),
+    total
+  };
+  bills.unshift(bill);
+  bills = bills.slice(0, 300);
+  save('stk_bills', bills);
+
+  lines = [];
+  renderBill();
+  renderProducts();
+  renderRecent();
+  viewBill(bill.no);
+  msg(`Bill #${bill.no} generated. Stock updated.`, 'ok');
+}
+
+function billHTML(b) {
+  const rows = b.lines.map(l =>
+    `<tr><td>${esc(l.name)}<br><small>${qtyLabel(l)}</small></td>` +
+    `<td class="num">${rs(l.amount)}</td></tr>`
+  ).join('');
+  return `<div><strong>Bill #${b.no}</strong></div>` +
+    `<div class="muted">${new Date(b.t).toLocaleString('en-IN')}</div>` +
+    `<table>${rows}</table>` +
+    `<div class="grand"><span>Total</span><span>${rs(b.total)}</span></div>`;
+}
+
+function viewBill(no) {
+  const b = bills.find(x => x.no === no);
+  if (!b) return;
+  $('billPrint').innerHTML = billHTML(b);
+  $('billCard').classList.remove('hidden');
+  $('billCard').scrollIntoView({ behavior: 'smooth' });
+}
+
+function renderRecent() {
+  $('recentBills').innerHTML = bills.slice(0, 10).map(b =>
+    `<div class="rb"><span>#${b.no} · ${new Date(b.t).toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })}</span>` +
+    `<span>${rs(b.total)}</span>` +
+    `<button class="tiny" onclick="viewBill(${b.no})">View</button></div>`
+  ).join('') || '<p class="muted">No bills yet.</p>';
+}
+
+function printWhat(what) {
+  document.body.dataset.print = what;
+  window.print();
+  setTimeout(() => delete document.body.dataset.print, 1000);
+}
+
+function updateNewStockLabel() {
+  $('newStockUnit').textContent = $('newUnit').value === 'g' ? '(kg)' : '(pieces)';
+}
+
+function addProduct() {
+  const name = $('newName').value.trim();
+  const unit = $('newUnit').value;
+  const price = Number($('newPrice').value);
+  const qty = Number($('newStock').value) || 0;
+
+  if (!name) { alert('Enter an item name.'); return; }
+  if (!(price >= 0)) { alert('Enter a valid price.'); return; }
+
+  const code = makeCode(name);
+  products[code] = {
+    code, name, unit, price,
+    stock: unit === 'g' ? Math.round(qty * 1000) : Math.round(qty)
+  };
+  save('stk_products', products);
+  $('newName').value = '';
+  $('newPrice').value = '';
+  $('newStock').value = '';
+  renderProducts();
+  refreshLabelItems();
+  msg(`Added ${name}. Code: ${code}`, 'ok');
+}
+
+function saveProduct(code) {
+  const p = products[code];
+  const name = $('n-' + code).value.trim();
+  const price = Number($('p-' + code).value);
+  const qty = Number($('s-' + code).value);
+
+  if (!name) { alert('Name cannot be empty.'); return; }
+  if (!(price >= 0) || !(qty >= 0)) { alert('Enter a valid price and stock.'); return; }
+
+  p.name = name;
+  p.price = price;
+  p.stock = p.unit === 'g' ? Math.round(qty * 1000) : Math.round(qty);
+  save('stk_products', products);
+  msg('Saved ' + name, 'ok');
+  renderProducts();
+  refreshLabelItems();
+}
+
+function deleteProduct(code) {
+  if (!confirm(`Delete ${products[code].name}?`)) return;
+  delete products[code];
+  save('stk_products', products);
+  renderProducts();
+  refreshLabelItems();
+}
+
+function renderProducts() {
+  const codes = Object.keys(products);
+  $('noProducts').classList.toggle('hidden', codes.length > 0);
+  $('productList').innerHTML = codes.map(code => {
+    const p = products[code];
+    const isWeight = p.unit === 'g';
+    const low = isWeight ? p.stock <= 500 : p.stock <= 3;
+    const shownStock = isWeight ? p.stock / 1000 : p.stock;
+    return `<div class="prod ${low ? 'low' : ''}">
+      <div class="row"><strong>${esc(p.name)}</strong><small class="muted">Code ${code}</small></div>
+      ${low ? '<div class="low-text">Low stock: ' + esc(stockText(p)) + ' left</div>' : ''}
+      <label>Name<input id="n-${code}" value="${esc(p.name)}"></label>
+      <div class="row2">
+        <label>Price ${isWeight ? '(₹/kg)' : '(₹/pc)'}
+          <input id="p-${code}" type="number" min="0" step="0.01" value="${p.price}">
+        </label>
+        <label>Stock ${isWeight ? '(kg)' : '(pcs)'}
+          <input id="s-${code}" type="number" min="0" step="${isWeight ? '0.001' : '1'}" value="${shownStock}">
+        </label>
+      </div>
+      <div class="row2">
+        <button class="green" onclick="saveProduct('${code}')">Save</button>
+        <button class="danger" onclick="deleteProduct('${code}')">Delete</button>
+      </div>
+    </div>`;
+  }).join('');
+}
+
+function refreshLabelItems() {
+  const sel = $('labelItem');
+  const prev = sel.value;
+  sel.innerHTML = Object.values(products).map(p =>
+    `<option value="${p.code}">${esc(p.name)} (${p.code})</option>`
+  ).join('');
+  if (prev && products[prev]) sel.value = prev;
+  updateLabelForm();
+}
+
+function updateLabelForm() {
+  const p = products[$('labelItem').value];
+  const isWeight = p && p.unit === 'g';
+  $('packWrap').classList.toggle('hidden', !isWeight);
+  $('pieceNote').classList.toggle('hidden', !!isWeight || !p);
+}
+
+function generateLabels() {
+  const p = products[$('labelItem').value];
+  if (!p) { alert('Add an item in the Stock tab first.'); return; }
+  const copies = Math.max(1, parseInt($('labelCopies').value) || 1);
+
+  let code, info;
+  if (p.unit === 'g') {
+    const grams = Math.round(Number($('labelGrams').value));
+    if (!(grams > 0)) { alert('Enter the pack weight in grams.'); return; }
+    code = `${p.code}-G-${grams}`;
+    info = `${grams} g · ${rs(Math.round((grams / 1000) * p.price * 100) / 100)}`;
+  } else {
+    code = `${p.code}-P-1`;
+    info = `1 pc · ${rs(p.price)}`;
+  }
+
+  const box = $('labels');
+  box.innerHTML = '';
+  for (let i = 0; i < copies; i++) {
+    const div = document.createElement('div');
+    div.className = 'label';
+    div.innerHTML = `<div class="name">${esc(p.name)}</div><svg></svg><div class="info">${esc(info)}</div>`;
+    box.appendChild(div);
+    const svg = div.querySelector('svg');
+    JsBarcode(svg, code, { format: 'CODE128', width: 1.5, height: 50, displayValue: true, fontSize: 12, margin: 4 });
+    const w = svg.getAttribute('width');
+    const h = svg.getAttribute('height');
+    svg.setAttribute('viewBox', `0 0 ${w} ${h}`);
+    svg.removeAttribute('width');
+    svg.removeAttribute('height');
+  }
+}
+
+let scanner = null;
+let scanning = false;
+let lastCode = '';
+let lastTime = 0;
+
+async function toggleCamera() {
+  if (scanning) { await stopCamera(); return; }
+  try {
+    scanner = new Html5Qrcode('reader');
+    await scanner.start(
+      { facingMode: 'environment' },
+      { fps: 10, qrbox: { width: 260, height: 120 }, formatsToSupport: [Html5QrcodeSupportedFormats.CODE_128] },
+      onCameraScan,
+      () => {}
+    );
+    scanning = true;
+    $('camBtn').textContent = 'Stop Camera';
+  } catch (err) {
+    msg('Camera could not start. Allow permission and open the page over HTTPS.', 'err');
+  }
+}
+
+async function stopCamera() {
+  if (scanner) { try { await scanner.stop(); scanner.clear(); } catch (e) {} }
+  scanning = false;
+  $('camBtn').textContent = 'Start Camera Scan';
+}
+
+function onCameraScan(text) {
+  const now = Date.now();
+  if (text === lastCode && now - lastTime < 2000) return;
+  lastCode = text;
+  lastTime = now;
+  addCode(text);
+}
+
+renderBill();
+renderRecent();
+renderProducts();
+refreshLabelItems();
+</script>
+</body>
+</html>
